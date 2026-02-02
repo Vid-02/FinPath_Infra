@@ -1,0 +1,295 @@
+# ============================================
+# FinPath - Full Stack Docker Compose
+# Local Development Environment
+# ============================================
+
+version: '3.8'
+
+services:
+  # ==================== DATABASES ====================
+  
+  # PostgreSQL - Primary Database
+  postgres:
+    image: postgres:16-alpine
+    container_name: finpath-postgres
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: finpath
+      POSTGRES_PASSWORD: finpath_secret
+      POSTGRES_DB: finpath
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/init-db.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks:
+      - finpath-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U finpath -d finpath"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis - Cache & Sessions
+  redis:
+    image: redis:7-alpine
+    container_name: finpath-redis
+    ports:
+      - "6379:6379"
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data:/data
+    networks:
+      - finpath-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ==================== MESSAGE QUEUE ====================
+  
+  # Zookeeper - Kafka dependency
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    container_name: finpath-zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    networks:
+      - finpath-network
+
+  # Kafka - Event Streaming
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: finpath-kafka
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_LOG_RETENTION_HOURS: 168
+      KAFKA_LOG_RETENTION_BYTES: 1073741824
+    depends_on:
+      - zookeeper
+    networks:
+      - finpath-network
+    healthcheck:
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "localhost:29092"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # ==================== APPLICATIONS ====================
+  
+  # Core Engine - Java Backend
+  finpath-core:
+    build:
+      context: ../finpath-core
+      dockerfile: Dockerfile
+    container_name: finpath-core
+    ports:
+      - "8080:8080"
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_NAME=finpath
+      - DB_USERNAME=finpath
+      - DB_PASSWORD=finpath_secret
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:29092
+      - AUTH0_DOMAIN=${AUTH0_DOMAIN:-your-tenant.auth0.com}
+      - AUTH0_AUDIENCE=${AUTH0_AUDIENCE:-https://api.finpath.com}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+    networks:
+      - finpath-network
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8080/api/v1/health/live"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
+  # AI Service - Python Backend
+  finpath-ai:
+    build:
+      context: ../finpath-ai
+      dockerfile: Dockerfile
+    container_name: finpath-ai
+    ports:
+      - "8000:8000"
+    environment:
+      - ENVIRONMENT=development
+      - PORT=8000
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - PINECONE_API_KEY=${PINECONE_API_KEY}
+      - PINECONE_INDEX_NAME=${PINECONE_INDEX_NAME:-finpath-knowledge}
+      - REDIS_URL=redis://redis:6379/0
+      - DATABASE_URL=postgresql+asyncpg://finpath:finpath_secret@postgres:5432/finpath
+      - CORE_ENGINE_URL=http://finpath-core:8080
+    depends_on:
+      - redis
+    networks:
+      - finpath-network
+    healthcheck:
+      test: ["CMD", "python", "-c", "import httpx; httpx.get('http://localhost:8000/api/v1/health/live', timeout=2)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  # Growth Service - Go Backend
+  finpath-growth:
+    build:
+      context: ../finpath-growth
+      dockerfile: Dockerfile
+    container_name: finpath-growth
+    ports:
+      - "8081:8081"
+    environment:
+      - ENVIRONMENT=development
+      - PORT=8081
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:29092
+      - KAFKA_GROUP_ID=finpath-growth-consumer
+      - KAFKA_TOPICS=finpath-user-events
+      - DATABASE_URL=postgres://finpath:finpath_secret@postgres:5432/finpath?sslmode=disable
+      - REDIS_URL=redis://redis:6379/1
+      - POSTHOG_ENABLED=false
+      - SENDGRID_ENABLED=false
+    depends_on:
+      - kafka
+      - redis
+    networks:
+      - finpath-network
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8081/health/live"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # Web Frontend - Next.js
+  finpath-web:
+    build:
+      context: ../finpath-web
+      dockerfile: Dockerfile
+      args:
+        - NEXT_PUBLIC_API_URL=http://localhost:8080
+        - NEXT_PUBLIC_AI_API_URL=http://localhost:8000
+    container_name: finpath-web
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+    depends_on:
+      - finpath-core
+      - finpath-ai
+    networks:
+      - finpath-network
+
+  # ==================== MONITORING ====================
+  
+  # Prometheus - Metrics Collection
+  prometheus:
+    image: prom/prometheus:v2.48.0
+    container_name: finpath-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=15d'
+      - '--web.enable-lifecycle'
+    networks:
+      - finpath-network
+
+  # Grafana - Dashboards
+  grafana:
+    image: grafana/grafana:10.2.0
+    container_name: finpath-grafana
+    ports:
+      - "3001:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=finpath_grafana
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    networks:
+      - finpath-network
+
+  # ==================== DEBUG TOOLS ====================
+  
+  # Kafka UI - Debug Kafka
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: finpath-kafka-ui
+    ports:
+      - "8090:8080"
+    environment:
+      - KAFKA_CLUSTERS_0_NAME=finpath
+      - KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS=kafka:29092
+    depends_on:
+      - kafka
+    networks:
+      - finpath-network
+    profiles:
+      - debug
+
+  # pgAdmin - Debug PostgreSQL
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: finpath-pgadmin
+    ports:
+      - "5050:80"
+    environment:
+      - PGADMIN_DEFAULT_EMAIL=admin@finpath.com
+      - PGADMIN_DEFAULT_PASSWORD=finpath_admin
+    depends_on:
+      - postgres
+    networks:
+      - finpath-network
+    profiles:
+      - debug
+
+  # Redis Commander - Debug Redis
+  redis-commander:
+    image: rediscommander/redis-commander:latest
+    container_name: finpath-redis-commander
+    ports:
+      - "8082:8081"
+    environment:
+      - REDIS_HOSTS=local:redis:6379
+    depends_on:
+      - redis
+    networks:
+      - finpath-network
+    profiles:
+      - debug
+
+networks:
+  finpath-network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  redis_data:
+  prometheus_data:
+  grafana_data:

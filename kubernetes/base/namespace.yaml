@@ -1,0 +1,10 @@
+# ============================================
+# FinPath - Kubernetes Namespace
+# ============================================
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: finpath
+  labels:
+    app.kubernetes.io/name: finpath
+    app.kubernetes.io/part-of: finpath-platform

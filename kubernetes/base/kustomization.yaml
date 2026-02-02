@@ -1,0 +1,30 @@
+# ============================================
+# FinPath - Kustomization Base
+# ============================================
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: finpath
+
+resources:
+  - namespace.yaml
+  - configmap.yaml
+  - core-deployment.yaml
+  - ai-deployment.yaml
+  - growth-deployment.yaml
+  - web-deployment.yaml
+  - ingress.yaml
+
+commonLabels:
+  app.kubernetes.io/managed-by: kustomize
+  app.kubernetes.io/part-of: finpath-platform
+
+images:
+  - name: finpath/core
+    newTag: latest
+  - name: finpath/ai
+    newTag: latest
+  - name: finpath/growth
+    newTag: latest
+  - name: finpath/web
+    newTag: latest

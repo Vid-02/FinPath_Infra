@@ -1,0 +1,62 @@
+# ============================================
+# Prometheus Configuration for FinPath
+# ============================================
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    monitor: 'finpath-monitor'
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: []
+
+rule_files: []
+
+scrape_configs:
+  # Prometheus self-monitoring
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+
+  # FinPath Core Engine (Java/Spring Boot)
+  - job_name: 'finpath-core'
+    metrics_path: '/actuator/prometheus'
+    static_configs:
+      - targets: ['finpath-core:8080']
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+        replacement: 'core-engine'
+
+  # FinPath AI Service (Python/FastAPI)
+  - job_name: 'finpath-ai'
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: ['finpath-ai:8000']
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+        replacement: 'ai-service'
+
+  # FinPath Growth Service (Go/Gin)
+  - job_name: 'finpath-growth'
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: ['finpath-growth:8081']
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+        replacement: 'growth-service'
+
+  # Redis
+  - job_name: 'redis'
+    static_configs:
+      - targets: ['redis:6379']
+
+  # PostgreSQL (requires postgres_exporter)
+  # - job_name: 'postgres'
+  #   static_configs:
+  #     - targets: ['postgres-exporter:9187']

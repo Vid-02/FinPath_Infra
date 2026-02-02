@@ -1,0 +1,140 @@
+# ============================================
+# FinPath AI Service - Kubernetes Deployment
+# ============================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: finpath-ai
+  namespace: finpath
+  labels:
+    app: finpath-ai
+    app.kubernetes.io/name: finpath-ai
+    app.kubernetes.io/component: ai
+    app.kubernetes.io/part-of: finpath-platform
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: finpath-ai
+  template:
+    metadata:
+      labels:
+        app: finpath-ai
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: finpath-ai
+      containers:
+        - name: finpath-ai
+          image: finpath/ai:latest
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          env:
+            - name: ENVIRONMENT
+              value: "production"
+            - name: PORT
+              value: "8000"
+            - name: OPENAI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: finpath-secrets
+                  key: openai-api-key
+            - name: PINECONE_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: finpath-secrets
+                  key: pinecone-api-key
+            - name: PINECONE_INDEX_NAME
+              value: "finpath-knowledge"
+            - name: REDIS_URL
+              value: "redis://redis-service:6379/0"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: finpath-secrets
+                  key: database-url
+            - name: CORE_ENGINE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: finpath-config
+                  key: CORE_ENGINE_URL
+          resources:
+            requests:
+              memory: "512Mi"
+              cpu: "250m"
+            limits:
+              memory: "1Gi"
+              cpu: "1000m"
+          livenessProbe:
+            httpGet:
+              path: /api/v1/health/live
+              port: 8000
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /api/v1/health/ready
+              port: 8000
+            initialDelaySeconds: 15
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app: finpath-ai
+                topologyKey: kubernetes.io/hostname
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: finpath-ai-service
+  namespace: finpath
+  labels:
+    app: finpath-ai
+spec:
+  type: ClusterIP
+  ports:
+    - port: 8000
+      targetPort: 8000
+      protocol: TCP
+      name: http
+  selector:
+    app: finpath-ai
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: finpath-ai
+  namespace: finpath
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: finpath-ai-hpa
+  namespace: finpath
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: finpath-ai
+  minReplicas: 2
+  maxReplicas: 8
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70

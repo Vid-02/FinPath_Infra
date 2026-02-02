@@ -1,0 +1,73 @@
+# ============================================
+# FinPath - Production Overlay
+# ============================================
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: finpath
+
+resources:
+  - ../../base
+
+namePrefix: prod-
+
+commonLabels:
+  environment: production
+
+# Production-specific patches
+patches:
+  # Increase replicas for production
+  - patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 3
+    target:
+      kind: Deployment
+      name: finpath-core
+  - patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 3
+    target:
+      kind: Deployment
+      name: finpath-ai
+  - patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 3
+    target:
+      kind: Deployment
+      name: finpath-growth
+  - patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 3
+    target:
+      kind: Deployment
+      name: finpath-web
+
+  # Increase resource limits for production
+  - patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests/memory
+        value: "1Gi"
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/limits/memory
+        value: "2Gi"
+    target:
+      kind: Deployment
+      name: finpath-core
+
+images:
+  - name: finpath/core
+    newName: ghcr.io/finpath/core
+    newTag: v1.0.0
+  - name: finpath/ai
+    newName: ghcr.io/finpath/ai
+    newTag: v1.0.0
+  - name: finpath/growth
+    newName: ghcr.io/finpath/growth
+    newTag: v1.0.0
+  - name: finpath/web
+    newName: ghcr.io/finpath/web
+    newTag: v1.0.0

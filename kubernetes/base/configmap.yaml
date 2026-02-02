@@ -1,0 +1,32 @@
+# ============================================
+# FinPath - Shared ConfigMap
+# ============================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: finpath-config
+  namespace: finpath
+  labels:
+    app.kubernetes.io/name: finpath
+    app.kubernetes.io/part-of: finpath-platform
+data:
+  # Database
+  DB_HOST: "postgres-service"
+  DB_PORT: "5432"
+  DB_NAME: "finpath"
+  
+  # Redis
+  REDIS_HOST: "redis-service"
+  REDIS_PORT: "6379"
+  
+  # Kafka
+  KAFKA_BOOTSTRAP_SERVERS: "kafka-service:9092"
+  
+  # Service URLs (internal)
+  CORE_ENGINE_URL: "http://finpath-core-service:8080"
+  AI_SERVICE_URL: "http://finpath-ai-service:8000"
+  GROWTH_SERVICE_URL: "http://finpath-growth-service:8081"
+  
+  # Feature Flags
+  ENABLE_ANALYTICS: "true"
+  ENABLE_NOTIFICATIONS: "true"

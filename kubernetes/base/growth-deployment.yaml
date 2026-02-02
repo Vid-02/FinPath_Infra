@@ -1,0 +1,126 @@
+# ============================================
+# FinPath Growth Service - Kubernetes Deployment
+# ============================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: finpath-growth
+  namespace: finpath
+  labels:
+    app: finpath-growth
+    app.kubernetes.io/name: finpath-growth
+    app.kubernetes.io/component: analytics
+    app.kubernetes.io/part-of: finpath-platform
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: finpath-growth
+  template:
+    metadata:
+      labels:
+        app: finpath-growth
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8081"
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: finpath-growth
+      containers:
+        - name: finpath-growth
+          image: finpath/growth:latest
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8081
+              protocol: TCP
+          env:
+            - name: ENVIRONMENT
+              value: "production"
+            - name: PORT
+              value: "8081"
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              valueFrom:
+                configMapKeyRef:
+                  name: finpath-config
+                  key: KAFKA_BOOTSTRAP_SERVERS
+            - name: KAFKA_GROUP_ID
+              value: "finpath-growth-consumer"
+            - name: KAFKA_TOPICS
+              value: "finpath-user-events"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: finpath-secrets
+                  key: database-url-go
+            - name: REDIS_URL
+              value: "redis://redis-service:6379/1"
+            - name: POSTHOG_ENABLED
+              value: "true"
+            - name: POSTHOG_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: finpath-secrets
+                  key: posthog-api-key
+            - name: SENDGRID_ENABLED
+              value: "true"
+            - name: SENDGRID_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: finpath-secrets
+                  key: sendgrid-api-key
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "256Mi"
+              cpu: "500m"
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: 8081
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: 8081
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app: finpath-growth
+                topologyKey: kubernetes.io/hostname
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: finpath-growth-service
+  namespace: finpath
+  labels:
+    app: finpath-growth
+spec:
+  type: ClusterIP
+  ports:
+    - port: 8081
+      targetPort: 8081
+      protocol: TCP
+      name: http
+  selector:
+    app: finpath-growth
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: finpath-growth
+  namespace: finpath
